@@ -64,6 +64,10 @@ interface ContextTypeProp {
   isDarkMode: boolean;
   toggleIsDarkMode: () => void;
   color: ColorScheme;
+  accentTheme: string;
+  setAccentTheme: (theme: string) => void;
+  density: string;
+  setDensity: (density: string) => void;
 }
 
 const ThemeContext = createContext<undefined | ContextTypeProp>(undefined);
@@ -187,12 +191,20 @@ const darkColors: ColorScheme = {
 // ✅ THE FIX: ThemeContext.Provider always wraps children
 const ThemeProvider = ({ children }: { children: ReactNode }) => {
   const [isDarkMode, setIsDarkMode] = useState(false);
+  const [accentTheme, setAccentTheme] = useState("blue");
+  const [density, setDensity] = useState("comfortable");
   const [mounted, setMounted] = useState(false);
 
   useEffect(() => {
     setMounted(true);
-    const stored = localStorage.getItem("dark-mode");
-    if (stored === "true") setIsDarkMode(true);
+    const storedDark = localStorage.getItem("dark-mode");
+    if (storedDark === "true") setIsDarkMode(true);
+    
+    const storedAccent = localStorage.getItem("accent-theme");
+    if (storedAccent) setAccentTheme(storedAccent);
+    
+    const storedDensity = localStorage.getItem("density");
+    if (storedDensity) setDensity(storedDensity);
   }, []);
 
   useEffect(() => {
@@ -209,10 +221,33 @@ const ThemeProvider = ({ children }: { children: ReactNode }) => {
     });
   };
 
-  const color = isDarkMode ? darkColors : lightColors;
+  const handleSetAccentTheme = (theme: string) => {
+    setAccentTheme(theme);
+    localStorage.setItem("accent-theme", theme);
+  };
+
+  const handleSetDensity = (d: string) => {
+    setDensity(d);
+    localStorage.setItem("density", d);
+  };
+
+  const color = { ...(isDarkMode ? darkColors : lightColors) };
+  if (accentTheme === "purple") {
+    color.accent = isDarkMode ? "bg-purple-500" : "bg-purple-600";
+    color.accentText = isDarkMode ? "text-purple-400" : "text-purple-600";
+  } else if (accentTheme === "emerald") {
+    color.accent = isDarkMode ? "bg-emerald-500" : "bg-emerald-600";
+    color.accentText = isDarkMode ? "text-emerald-400" : "text-emerald-600";
+  } else if (accentTheme === "rose") {
+    color.accent = isDarkMode ? "bg-rose-500" : "bg-rose-600";
+    color.accentText = isDarkMode ? "text-rose-400" : "text-rose-600";
+  } else if (accentTheme === "amber") {
+    color.accent = isDarkMode ? "bg-amber-500" : "bg-amber-600";
+    color.accentText = isDarkMode ? "text-amber-400" : "text-amber-600";
+  }
 
   return (
-    <ThemeContext.Provider value={{ isDarkMode, toggleIsDarkMode, color }}>
+    <ThemeContext.Provider value={{ isDarkMode, toggleIsDarkMode, color, accentTheme, setAccentTheme: handleSetAccentTheme, density, setDensity: handleSetDensity }}>
       {!mounted
         ? <div style={{ visibility: "hidden" }}>{children}</div>
         : children

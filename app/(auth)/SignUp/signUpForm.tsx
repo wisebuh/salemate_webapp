@@ -82,12 +82,14 @@ export default function SignUpForm() {
         email,
         phone: `${selectedCountry?.dial_code ?? ''}${phone}`,
         createdAt: new Date().toISOString(),
+        role: 'member',
       }, { merge: true })
 
       await sendEmailVerification(user)
       setVerifyEmail(true)
     } catch (err: any) {
-      setError(firebaseError(err.code))
+      console.error("Email Sign Up Error:", err);
+      setError(firebaseError(err.code) || err.message);
     } finally {
       setLoading(false)
     }
@@ -116,7 +118,8 @@ const handleGoogleSignUp = async () => {
         email: user.email,
         photoURL: user.photoURL,
         provider: 'google',
-        createdAt: new Date(),
+        createdAt: new Date().toISOString(),
+        role: 'member',
       },
       { merge: true }
     )
@@ -124,15 +127,15 @@ const handleGoogleSignUp = async () => {
     router.push('/Dashboard')
 
   } catch (err: any) {
-    setError(firebaseError(err.code))
+    console.error("Google Sign Up Error:", err);
+    setError(firebaseError(err.code) || err.message);
   } finally {
     setLoading(false)
   }
 }
   if (verifyEmail) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-gray-50 px-4">
-        <div className="w-full max-w-md bg-white rounded-2xl shadow-sm border border-gray-100 p-8 text-center">
+        <div className="w-full bg-white rounded-2xl shadow-sm border border-gray-100 p-8 text-center">
           <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-full bg-blue-50">
             <svg className="h-7 w-7 text-blue-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
               <path strokeLinecap="round" strokeLinejoin="round"
@@ -151,13 +154,11 @@ const handleGoogleSignUp = async () => {
             <a href="/Login" className="text-blue-600 hover:underline">Sign in</a>
           </p>
         </div>
-      </div>
     )
   }
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-gray-50 px-4">
-      <div className="w-full max-w-md bg-white rounded-2xl shadow-sm border border-gray-100 p-8">
+      <div className="w-full bg-white rounded-2xl shadow-sm border border-gray-100 p-8">
 
         <h1 className="text-2xl font-semibold text-gray-900 mb-1">Create an account</h1>
         <p className="text-sm text-gray-500 mb-6">Sign up to get started</p>
@@ -327,7 +328,6 @@ const handleGoogleSignUp = async () => {
           <a href="/Login" className="text-blue-600 hover:underline">Sign in</a>
         </p>
       </div>
-    </div>
   )
 }
 
@@ -389,6 +389,7 @@ function firebaseError(code: string): string {
     'auth/weak-password': 'Password must be at least 6 characters.',
     'auth/network-request-failed': 'Network error. Check your connection.',
     'auth/popup-closed-by-user': 'Sign-in popup was closed.',
+    'auth/unauthorized-domain': 'Domain not authorized in Firebase. Please use localhost or add your IP to Firebase Console.',
   }
-  return map[code] ?? 'Something went wrong. Please try again.'
+  return map[code] ?? null;
 }

@@ -29,7 +29,8 @@ export default function SignIn() {
       await signInWithEmailAndPassword(auth, email, password)
       // redirect or update app state here
     } catch (err: any) {
-      setError(firebaseError(err.code))
+      console.error("Email Sign In Error:", err);
+      setError(firebaseError(err.code) || err.message);
     } finally {
       setLoading(false)
     }
@@ -43,15 +44,15 @@ export default function SignIn() {
       await signInWithPopup(auth, provider)
       // redirect or update app state here
     } catch (err: any) {
-      setError(firebaseError(err.code))
+      console.error("Google Sign In Error:", err);
+      setError(firebaseError(err.code) || err.message);
     } finally {
       setLoading(false)
     }
   }
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-gray-50 px-4">
-      <div className="w-full max-w-md bg-white rounded-2xl shadow-sm border border-gray-100 p-8">
+      <div className="w-full bg-white rounded-2xl shadow-sm border border-gray-100 p-8">
 
         <h1 className="text-2xl font-semibold text-gray-900 mb-1">Welcome back</h1>
         <p className="text-sm text-gray-500 mb-6">Sign in to your account</p>
@@ -143,7 +144,6 @@ export default function SignIn() {
           <a href="/SignUp" className="text-blue-600 hover:underline">Create one</a>
         </p>
       </div>
-    </div>
   )
 }
 
@@ -170,6 +170,7 @@ function firebaseError(code: string): string {
     'auth/user-disabled': 'This account has been disabled.',
     'auth/network-request-failed': 'Network error. Check your connection.',
     'auth/popup-closed-by-user': 'Sign-in popup was closed.',
+    'auth/unauthorized-domain': 'Domain not authorized in Firebase. Please use localhost or add your IP to Firebase Console.',
   }
-  return map[code] ?? 'Something went wrong. Please try again.'
+  return map[code] ?? null;
 }

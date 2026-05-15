@@ -4,13 +4,13 @@ import { getFirestore } from "firebase/firestore";
 import { getAuth, GoogleAuthProvider } from "firebase/auth"; // ✅ merged into one import
 
 const firebaseConfig = {
-  apiKey: "AIzaSyDlLS6VX3zlEroZuHXKKHl45BrmRzM7u4c",
-  authDomain: "salemate-c2736.firebaseapp.com",
-  projectId: "salemate-c2736",
-  storageBucket: "salemate-c2736.firebasestorage.app",
-  messagingSenderId: "159868685167",
-  appId: "1:159868685167:web:127074f18137120eb9769a",
-  measurementId: "G-RYRNJ0ND6S"
+  apiKey: process.env.NEXT_PUBLIC_FIREBASE_API_KEY,
+  authDomain: process.env.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN,
+  projectId: process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID,
+  storageBucket: process.env.NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET,
+  messagingSenderId: process.env.NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID,
+  appId: process.env.NEXT_PUBLIC_FIREBASE_APP_ID,
+  measurementId: process.env.NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID
 };
 
 const app = initializeApp(firebaseConfig);

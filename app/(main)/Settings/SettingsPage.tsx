@@ -1,7 +1,10 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { useTheme } from "@/hooks/useTheme";
+import { auth, db } from "@/lib/firebase";
+import { updateProfile, RecaptchaVerifier, linkWithPhoneNumber, ConfirmationResult, signOut, deleteUser, EmailAuthProvider, reauthenticateWithCredential, updatePassword } from "firebase/auth";
+import { useRouter } from "next/navigation";
 import {
   User,
   Bell,
@@ -35,23 +38,225 @@ import {
 } from "lucide-react";
 
 export default function SettingsPage() {
-  const { isDarkMode, toggleIsDarkMode, color } = useTheme();
+  const { isDarkMode, toggleIsDarkMode, color, accentTheme, setAccentTheme, density, setDensity } = useTheme();
+  const user = auth.currentUser;
+  const router = useRouter();
   const [activeTab, setActiveTab] = useState("profile");
   const [showPassword, setShowPassword] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
+  const [isLoadingProfile, setIsLoadingProfile] = useState(true);
+
+  // Profile Form State
+  const [profileForm, setProfileForm] = useState({
+    displayName: user?.displayName || "",
+    phoneNumber: user?.phoneNumber || "",
+    company: "",
+    location: "",
+    bio: "",
+    timezone: "Pacific Time (PT)",
+    language: "English (US)",
+    role: "admin"
+  });
+
+  // SMS Verification State
+  const [showSmsModal, setShowSmsModal] = useState(false);
+  const [smsCode, setSmsCode] = useState("");
+  const [confirmationResult, setConfirmationResult] = useState<ConfirmationResult | null>(null);
+  const [isVerifying, setIsVerifying] = useState(false);
+  const [verificationError, setVerificationError] = useState("");
+
+  // Password State
+  const [passwordForm, setPasswordForm] = useState({
+    currentPassword: "",
+    newPassword: "",
+    confirmPassword: ""
+  });
+  const [passwordError, setPasswordError] = useState("");
+  const [passwordSuccess, setPasswordSuccess] = useState(false);
+  const [isUpdatingPassword, setIsUpdatingPassword] = useState(false);
+
+  useEffect(() => {
+    if (!user) return;
+    const fetchProfile = async () => {
+      try {
+        const docRef = doc(db, "users", user.uid);
+        const snap = await getDoc(docRef);
+        if (snap.exists()) {
+          const data = snap.data();
+          setProfileForm(prev => ({
+            ...prev,
+            displayName: user.displayName || data.name || "",
+            phoneNumber: user.phoneNumber || data.phone || "",
+            company: data.company || "",
+            location: data.location || "",
+            bio: data.bio || "",
+            timezone: data.timezone || "Pacific Time (PT)",
+            language: data.language || "English (US)",
+            role: data.role || "member"
+          }));
+        }
+      } catch (err) {
+        console.error("Error fetching profile", err);
+      } finally {
+        setIsLoadingProfile(false);
+      }
+    };
+    fetchProfile();
+  }, [user]);
+
+  const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) => {
+    setProfileForm(prev => ({ ...prev, [e.target.name]: e.target.value }));
+  };
 
   const tabs = [
     { id: "profile", label: "Profile", icon: <User className="w-5 h-5" /> },
     { id: "appearance", label: "Appearance", icon: <Palette className="w-5 h-5" /> },
     { id: "notifications", label: "Notifications", icon: <Bell className="w-5 h-5" /> },
     { id: "security", label: "Security", icon: <Shield className="w-5 h-5" /> },
-    { id: "team", label: "Team", icon: <Users className="w-5 h-5" /> },
+    ...(profileForm.role === "admin" ? [{ id: "team", label: "Team", icon: <Users className="w-5 h-5" /> }] : []),
     { id: "billing", label: "Billing", icon: <CreditCard className="w-5 h-5" /> },
   ];
 
-  const handleSave = () => {
-    setSaveSuccess(true);
-    setTimeout(() => setSaveSuccess(false), 3000);
+  const setupRecaptcha = () => {
+    if (!(window as any).recaptchaVerifier) {
+      (window as any).recaptchaVerifier = new RecaptchaVerifier(auth, 'recaptcha-container', {
+        'size': 'invisible',
+      });
+    }
+  };
+
+  const handleSendCode = async () => {
+    if (!user || !profileForm.phoneNumber) return;
+    setVerificationError("");
+    setIsVerifying(true);
+    try {
+      setupRecaptcha();
+      const appVerifier = (window as any).recaptchaVerifier;
+      const result = await linkWithPhoneNumber(user, profileForm.phoneNumber, appVerifier);
+      setConfirmationResult(result);
+      setShowSmsModal(true);
+    } catch (err: any) {
+      console.error(err);
+      setVerificationError(err.message || "Failed to send verification code.");
+      if ((window as any).recaptchaVerifier) {
+         (window as any).recaptchaVerifier.clear();
+         (window as any).recaptchaVerifier = undefined;
+      }
+    } finally {
+      setIsVerifying(false);
+    }
+  };
+
+  const handleVerifyCode = async () => {
+    if (!confirmationResult || !smsCode) return;
+    setIsVerifying(true);
+    setVerificationError("");
+    try {
+      await confirmationResult.confirm(smsCode);
+      setShowSmsModal(false);
+      setSmsCode("");
+      
+      await setDoc(doc(db, "users", user!.uid), {
+        phone: profileForm.phoneNumber
+      }, { merge: true });
+
+      setSaveSuccess(true);
+      setTimeout(() => setSaveSuccess(false), 3000);
+    } catch (err: any) {
+      console.error(err);
+      setVerificationError("Invalid or expired code.");
+    } finally {
+      setIsVerifying(false);
+    }
+  };
+
+  const handleSave = async () => {
+    if (activeTab === "profile" && user) {
+      setIsSaving(true);
+      try {
+        await updateProfile(user, { displayName: profileForm.displayName });
+        await setDoc(doc(db, "users", user.uid), {
+          name: profileForm.displayName,
+          company: profileForm.company,
+          location: profileForm.location,
+          bio: profileForm.bio,
+          timezone: profileForm.timezone,
+          language: profileForm.language
+        }, { merge: true });
+        
+        setSaveSuccess(true);
+        setTimeout(() => setSaveSuccess(false), 3000);
+      } catch (err) {
+        console.error("Error saving profile", err);
+      } finally {
+        setIsSaving(false);
+      }
+    } else {
+      setSaveSuccess(true);
+      setTimeout(() => setSaveSuccess(false), 3000);
+    }
+  };
+
+  const handleLogout = async () => {
+    try {
+      await signOut(auth);
+      router.push("/Login");
+    } catch (err) {
+      console.error("Error signing out", err);
+    }
+  };
+
+  const handleDeleteAccount = async () => {
+    if (!user) return;
+    const confirmed = window.confirm("Are you sure you want to permanently delete your account? This action cannot be undone.");
+    if (!confirmed) return;
+    try {
+      await deleteUser(user);
+      router.push("/SignUp");
+    } catch (err: any) {
+      console.error("Error deleting user", err);
+      if (err.code === "auth/requires-recent-login") {
+        alert("For security reasons, please log out and log back in to verify your identity before deleting your account.");
+      } else {
+        alert(err.message);
+      }
+    }
+  };
+
+  const handleChangePassword = async () => {
+    if (passwordForm.newPassword !== passwordForm.confirmPassword) {
+      setPasswordError("New passwords do not match.");
+      return;
+    }
+    if (passwordForm.newPassword.length < 6) {
+      setPasswordError("New password must be at least 6 characters.");
+      return;
+    }
+    if (!user || !user.email) return;
+
+    setIsUpdatingPassword(true);
+    setPasswordError("");
+    setPasswordSuccess(false);
+
+    try {
+      const credential = EmailAuthProvider.credential(user.email, passwordForm.currentPassword);
+      await reauthenticateWithCredential(user, credential);
+      await updatePassword(user, passwordForm.newPassword);
+      
+      setPasswordSuccess(true);
+      setPasswordForm({ currentPassword: "", newPassword: "", confirmPassword: "" });
+      setTimeout(() => setPasswordSuccess(false), 3000);
+    } catch (err: any) {
+      console.error(err);
+      if (err.code === "auth/invalid-credential" || err.code === "auth/wrong-password") {
+        setPasswordError("Incorrect current password.");
+      } else {
+        setPasswordError(err.message);
+      }
+    } finally {
+      setIsUpdatingPassword(false);
+    }
   };
 
   const Toggle = ({ enabled, onChange }: { enabled: boolean; onChange: () => void }) => (
@@ -65,15 +270,13 @@ export default function SettingsPage() {
 
   return (
     <div className="p-6 max-w-6xl mx-auto">
-      {/* Header */}
       <div className="mb-8">
         <h1 className="text-2xl font-bold">Settings</h1>
         <p className={`text-sm ${color.textMuted}`}>Manage your account preferences and workspace</p>
       </div>
 
       <div className="flex flex-col lg:flex-row gap-6">
-        {/* Sidebar Tabs */}
-        <div className="lg:w-64 flex-shrink-0">
+        <div className="lg:w-64 shrink-0">
           <div className={`space-y-1 p-2 rounded-2xl border ${color.border} ${color.card}`}>
             {tabs.map((tab) => (
               <button
@@ -92,23 +295,32 @@ export default function SettingsPage() {
             ))}
           </div>
 
-          {/* Danger Zone */}
+          <div className="mt-4">
+            <button 
+              onClick={handleLogout}
+              className={`w-full py-2.5 rounded-xl text-sm font-medium border border-gray-200/50 hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors flex items-center justify-center gap-2`}
+            >
+              Log Out
+            </button>
+          </div>
+
           <div className={`mt-4 p-4 rounded-2xl border ${color.border} ${color.dangerBg}`}>
             <div className="flex items-center gap-2 mb-2">
               <AlertTriangle className={`w-4 h-4 ${color.danger}`} />
               <span className={`text-sm font-semibold ${color.danger}`}>Danger Zone</span>
             </div>
             <p className={`text-xs ${color.textMuted} mb-3`}>Destructive actions for your account</p>
-            <button className={`w-full py-2 rounded-lg text-xs font-medium border ${color.danger} ${color.dangerBg} hover:opacity-80 transition-opacity flex items-center justify-center gap-2`}>
+            <button 
+              onClick={handleDeleteAccount}
+              className={`w-full py-2 rounded-lg text-xs font-medium border ${color.danger} ${color.dangerBg} hover:opacity-80 transition-opacity flex items-center justify-center gap-2`}
+            >
               <Trash2 className="w-3 h-3" />
               Delete Account
             </button>
           </div>
         </div>
 
-        {/* Content Area */}
         <div className="flex-1 min-w-0">
-          {/* Save Success Toast */}
           {saveSuccess && (
             <div className={`mb-4 p-4 rounded-xl ${color.successBg} ${color.success} flex items-center gap-2 animate-pulse`}>
               <CheckCircle2 className="w-5 h-5" />
@@ -116,24 +328,22 @@ export default function SettingsPage() {
             </div>
           )}
 
-          {/* Profile Tab */}
           {activeTab === "profile" && (
             <div className="space-y-6">
               <div className={`p-6 rounded-2xl border ${color.border} ${color.card}`}>
                 <h2 className="text-lg font-semibold mb-6">Profile Information</h2>
                 
-                {/* Avatar */}
                 <div className="flex items-center gap-4 mb-6">
                   <div className="relative">
                     <div className={`w-20 h-20 rounded-full ${color.accent} flex items-center justify-center text-white text-2xl font-bold`}>
-                      JD
+                      {user?.photoURL?(<img src={user.photoURL} alt="" />):(<User />)}
                     </div>
                     <button className={`absolute bottom-0 right-0 p-2 rounded-full ${color.btnPrimary} shadow-lg`}>
                       <Camera className="w-4 h-4 text-white" />
                     </button>
                   </div>
                   <div>
-                    <h3 className="font-semibold">John Doe</h3>
+                    <h3 className="font-semibold">{profileForm.displayName || "User"}</h3>
                     <p className={`text-sm ${color.textMuted}`}>Sales Manager</p>
                   </div>
                 </div>
@@ -143,7 +353,9 @@ export default function SettingsPage() {
                     <label className={`block text-sm font-medium mb-2 ${color.textMuted}`}>Full Name</label>
                     <input
                       type="text"
-                      defaultValue="John Doe"
+                      name="displayName"
+                      value={profileForm.displayName}
+                      onChange={handleChange}
                       className={`w-full px-4 py-2.5 rounded-xl text-sm border ${color.border} ${color.inputBg} ${color.text} focus:outline-none focus:ring-2 ${color.inputFocus}`}
                     />
                   </div>
@@ -153,21 +365,38 @@ export default function SettingsPage() {
                       <Mail className={`absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 ${color.textMuted}`} />
                       <input
                         type="email"
-                        defaultValue="john.doe@salemate.io"
-                        className={`w-full pl-10 pr-4 py-2.5 rounded-xl text-sm border ${color.border} ${color.inputBg} ${color.text} focus:outline-none focus:ring-2 ${color.inputFocus}`}
+                        readOnly
+                        value={user?.email || ""}
+                        className={`w-full pl-10 pr-4 py-2.5 rounded-xl text-sm border ${color.border} ${color.inputBg} ${color.text} opacity-70 cursor-not-allowed`}
                       />
                     </div>
                   </div>
                   <div>
                     <label className={`block text-sm font-medium mb-2 ${color.textMuted}`}>Phone</label>
-                    <div className="relative">
-                      <Phone className={`absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 ${color.textMuted}`} />
-                      <input
-                        type="tel"
-                        defaultValue="+1 (555) 123-4567"
-                        className={`w-full pl-10 pr-4 py-2.5 rounded-xl text-sm border ${color.border} ${color.inputBg} ${color.text} focus:outline-none focus:ring-2 ${color.inputFocus}`}
-                      />
+                    <div className="flex gap-2">
+                      <div className="relative flex-1">
+                        <Phone className={`absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 ${color.textMuted}`} />
+                        <input
+                          type="tel"
+                          name="phoneNumber"
+                          value={profileForm.phoneNumber}
+                          onChange={handleChange}
+                          placeholder="+1234567890"
+                          className={`w-full pl-10 pr-4 py-2.5 rounded-xl text-sm border ${color.border} ${color.inputBg} ${color.text} focus:outline-none focus:ring-2 ${color.inputFocus}`}
+                        />
+                      </div>
+                      {user?.phoneNumber !== profileForm.phoneNumber && profileForm.phoneNumber && (
+                        <button 
+                          onClick={handleSendCode} 
+                          disabled={isVerifying}
+                          className={`px-4 py-2 rounded-xl text-sm font-medium ${color.btnPrimary} ${color.btnPrimaryHover} disabled:opacity-50`}
+                        >
+                          {isVerifying ? "Sending..." : "Verify"}
+                        </button>
+                      )}
                     </div>
+                    <div id="recaptcha-container"></div>
+                    {verificationError && <p className="text-xs text-red-500 mt-1">{verificationError}</p>}
                   </div>
                   <div>
                     <label className={`block text-sm font-medium mb-2 ${color.textMuted}`}>Company</label>
@@ -175,7 +404,9 @@ export default function SettingsPage() {
                       <Building2 className={`absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 ${color.textMuted}`} />
                       <input
                         type="text"
-                        defaultValue="SaleMate Inc"
+                        name="company"
+                        value={profileForm.company}
+                        onChange={handleChange}
                         className={`w-full pl-10 pr-4 py-2.5 rounded-xl text-sm border ${color.border} ${color.inputBg} ${color.text} focus:outline-none focus:ring-2 ${color.inputFocus}`}
                       />
                     </div>
@@ -186,7 +417,9 @@ export default function SettingsPage() {
                       <MapPin className={`absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 ${color.textMuted}`} />
                       <input
                         type="text"
-                        defaultValue="San Francisco, CA"
+                        name="location"
+                        value={profileForm.location}
+                        onChange={handleChange}
                         className={`w-full pl-10 pr-4 py-2.5 rounded-xl text-sm border ${color.border} ${color.inputBg} ${color.text} focus:outline-none focus:ring-2 ${color.inputFocus}`}
                       />
                     </div>
@@ -195,7 +428,9 @@ export default function SettingsPage() {
                     <label className={`block text-sm font-medium mb-2 ${color.textMuted}`}>Bio</label>
                     <textarea
                       rows={3}
-                      defaultValue="Sales professional with 8+ years of experience in B2B SaaS. Passionate about building relationships and closing deals."
+                      name="bio"
+                      value={profileForm.bio}
+                      onChange={handleChange}
                       className={`w-full px-4 py-2.5 rounded-xl text-sm border ${color.border} ${color.inputBg} ${color.text} focus:outline-none focus:ring-2 ${color.inputFocus} resize-none`}
                     />
                   </div>
@@ -207,21 +442,21 @@ export default function SettingsPage() {
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   <div>
                     <label className={`block text-sm font-medium mb-2 ${color.textMuted}`}>Timezone</label>
-                    <select className={`w-full px-4 py-2.5 rounded-xl text-sm border ${color.border} ${color.inputBg} ${color.text} focus:outline-none focus:ring-2 ${color.inputFocus}`}>
-                      <option>Pacific Time (PT)</option>
-                      <option>Eastern Time (ET)</option>
-                      <option>Central European Time (CET)</option>
-                      <option>Asia/Tokyo (JST)</option>
+                    <select name="timezone" value={profileForm.timezone} onChange={handleChange} className={`w-full px-4 py-2.5 rounded-xl text-sm border ${color.border} ${color.inputBg} ${color.text} focus:outline-none focus:ring-2 ${color.inputFocus}`}>
+                      <option value="Pacific Time (PT)">Pacific Time (PT)</option>
+                      <option value="Eastern Time (ET)">Eastern Time (ET)</option>
+                      <option value="Central European Time (CET)">Central European Time (CET)</option>
+                      <option value="Asia/Tokyo (JST)">Asia/Tokyo (JST)</option>
                     </select>
                   </div>
                   <div>
                     <label className={`block text-sm font-medium mb-2 ${color.textMuted}`}>Language</label>
-                    <select className={`w-full px-4 py-2.5 rounded-xl text-sm border ${color.border} ${color.inputBg} ${color.text} focus:outline-none focus:ring-2 ${color.inputFocus}`}>
-                      <option>English (US)</option>
-                      <option>Spanish</option>
-                      <option>French</option>
-                      <option>German</option>
-                      <option>Japanese</option>
+                    <select name="language" value={profileForm.language} onChange={handleChange} className={`w-full px-4 py-2.5 rounded-xl text-sm border ${color.border} ${color.inputBg} ${color.text} focus:outline-none focus:ring-2 ${color.inputFocus}`}>
+                      <option value="English (US)">English (US)</option>
+                      <option value="Spanish">Spanish</option>
+                      <option value="French">French</option>
+                      <option value="German">German</option>
+                      <option value="Japanese">Japanese</option>
                     </select>
                   </div>
                 </div>
@@ -229,7 +464,6 @@ export default function SettingsPage() {
             </div>
           )}
 
-          {/* Appearance Tab */}
           {activeTab === "appearance" && (
             <div className="space-y-6">
               <div className={`p-6 rounded-2xl border ${color.border} ${color.card}`}>
@@ -252,15 +486,16 @@ export default function SettingsPage() {
                 <h2 className="text-lg font-semibold mb-6">Accent Color</h2>
                 <div className="flex gap-3">
                   {[
-                    { name: "Blue", class: "bg-blue-500", text: "text-blue-500" },
-                    { name: "Purple", class: "bg-purple-500", text: "text-purple-500" },
-                    { name: "Emerald", class: "bg-emerald-500", text: "text-emerald-500" },
-                    { name: "Rose", class: "bg-rose-500", text: "text-rose-500" },
-                    { name: "Amber", class: "bg-amber-500", text: "text-amber-500" },
+                    { name: "Blue", id: "blue", class: "bg-blue-500", ring: "ring-blue-500" },
+                    { name: "Purple", id: "purple", class: "bg-purple-500", ring: "ring-purple-500" },
+                    { name: "Emerald", id: "emerald", class: "bg-emerald-500", ring: "ring-emerald-500" },
+                    { name: "Rose", id: "rose", class: "bg-rose-500", ring: "ring-rose-500" },
+                    { name: "Amber", id: "amber", class: "bg-amber-500", ring: "ring-amber-500" },
                   ].map((c) => (
                     <button
                       key={c.name}
-                      className={`w-10 h-10 rounded-full ${c.class} ring-2 ring-offset-2 ring-offset-transparent transition-all hover:scale-110 ${c.name === "Blue" ? "ring-white" : "ring-transparent"}`}
+                      onClick={() => setAccentTheme(c.id)}
+                      className={`w-10 h-10 rounded-full ${c.class} ring-2 ring-offset-2 ring-offset-transparent transition-all hover:scale-110 ${accentTheme === c.id ? c.ring : "ring-transparent"}`}
                       title={c.name}
                     />
                   ))}
@@ -270,11 +505,12 @@ export default function SettingsPage() {
               <div className={`p-6 rounded-2xl border ${color.border} ${color.card}`}>
                 <h2 className="text-lg font-semibold mb-6">Density</h2>
                 <div className="flex gap-3">
-                  {["Compact", "Comfortable", "Spacious"].map((d) => (
+                  {["compact", "comfortable", "spacious"].map((d) => (
                     <button
                       key={d}
-                      className={`flex-1 py-3 rounded-xl text-sm font-medium border transition-all ${
-                        d === "Comfortable"
+                      onClick={() => setDensity(d)}
+                      className={`flex-1 py-3 rounded-xl text-sm font-medium border transition-all capitalize ${
+                        density === d
                           ? `${color.btnPrimary}`
                           : `${color.btnGhost} ${color.btnGhostHover}`
                       }`}
@@ -287,7 +523,6 @@ export default function SettingsPage() {
             </div>
           )}
 
-          {/* Notifications Tab */}
           {activeTab === "notifications" && (
             <div className="space-y-6">
               <div className={`p-6 rounded-2xl border ${color.border} ${color.card}`}>
@@ -333,48 +568,64 @@ export default function SettingsPage() {
             </div>
           )}
 
-          {/* Security Tab */}
           {activeTab === "security" && (
             <div className="space-y-6">
               <div className={`p-6 rounded-2xl border ${color.border} ${color.card}`}>
                 <h2 className="text-lg font-semibold mb-6">Change Password</h2>
                 <div className="space-y-4 max-w-md">
-                  <div>
-                    <label className={`block text-sm font-medium mb-2 ${color.textMuted}`}>Current Password</label>
-                    <div className="relative">
-                      <Lock className={`absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 ${color.textMuted}`} />
-                      <input
-                        type={showPassword ? "text" : "password"}
-                        placeholder="Enter current password"
-                        className={`w-full pl-10 pr-12 py-2.5 rounded-xl text-sm border ${color.border} ${color.inputBg} ${color.text} focus:outline-none focus:ring-2 ${color.inputFocus}`}
-                      />
-                      <button
-                        onClick={() => setShowPassword(!showPassword)}
-                        className={`absolute right-3 top-1/2 -translate-y-1/2 ${color.textMuted}`}
-                      >
-                        {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                      </button>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div className="md:col-span-2">
+                      <label className={`block text-sm font-medium mb-2 ${color.textMuted}`}>Current Password</label>
+                      <div className="relative">
+                        <Lock className={`absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 ${color.textMuted}`} />
+                        <input
+                          type={showPassword ? "text" : "password"}
+                          placeholder="Enter current password"
+                          value={passwordForm.currentPassword}
+                          onChange={(e) => setPasswordForm(p => ({ ...p, currentPassword: e.target.value }))}
+                          className={`w-full pl-10 pr-12 py-2.5 rounded-xl text-sm border ${color.border} ${color.inputBg} ${color.text} focus:outline-none focus:ring-2 ${color.inputFocus}`}
+                        />
+                        <button
+                          onClick={() => setShowPassword(!showPassword)}
+                          className={`absolute right-3 top-1/2 -translate-y-1/2 ${color.textMuted}`}
+                        >
+                          {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                        </button>
+                      </div>
                     </div>
-                  </div>
-                  <div>
-                    <label className={`block text-sm font-medium mb-2 ${color.textMuted}`}>New Password</label>
-                    <div className="relative">
-                      <Key className={`absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 ${color.textMuted}`} />
+                    <div>
+                      <label className={`block text-sm font-medium mb-2 ${color.textMuted}`}>New Password</label>
+                      <div className="relative">
+                        <Key className={`absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 ${color.textMuted}`} />
+                        <input
+                          type="password"
+                          placeholder="Enter new password"
+                          value={passwordForm.newPassword}
+                          onChange={(e) => setPasswordForm(p => ({ ...p, newPassword: e.target.value }))}
+                          className={`w-full pl-10 pr-4 py-2.5 rounded-xl text-sm border ${color.border} ${color.inputBg} ${color.text} focus:outline-none focus:ring-2 ${color.inputFocus}`}
+                        />
+                      </div>
+                    </div>
+                    <div>
+                      <label className={`block text-sm font-medium mb-2 ${color.textMuted}`}>Confirm New Password</label>
                       <input
                         type="password"
-                        placeholder="Enter new password"
-                        className={`w-full pl-10 pr-4 py-2.5 rounded-xl text-sm border ${color.border} ${color.inputBg} ${color.text} focus:outline-none focus:ring-2 ${color.inputFocus}`}
+                        placeholder="Confirm new password"
+                        value={passwordForm.confirmPassword}
+                        onChange={(e) => setPasswordForm(p => ({ ...p, confirmPassword: e.target.value }))}
+                        className={`w-full px-4 py-2.5 rounded-xl text-sm border ${color.border} ${color.inputBg} ${color.text} focus:outline-none focus:ring-2 ${color.inputFocus}`}
                       />
                     </div>
                   </div>
-                  <div>
-                    <label className={`block text-sm font-medium mb-2 ${color.textMuted}`}>Confirm New Password</label>
-                    <input
-                      type="password"
-                      placeholder="Confirm new password"
-                      className={`w-full px-4 py-2.5 rounded-xl text-sm border ${color.border} ${color.inputBg} ${color.text} focus:outline-none focus:ring-2 ${color.inputFocus}`}
-                    />
-                  </div>
+                  {passwordError && <p className="text-xs text-red-500 mt-3">{passwordError}</p>}
+                  {passwordSuccess && <p className="text-xs text-green-500 mt-3">Password updated successfully!</p>}
+                  <button 
+                    onClick={handleChangePassword}
+                    disabled={isUpdatingPassword || !passwordForm.currentPassword || !passwordForm.newPassword || !passwordForm.confirmPassword}
+                    className={`mt-4 px-4 py-2 rounded-xl text-sm font-medium ${color.btnPrimary} ${color.btnPrimaryHover} disabled:opacity-50`}
+                  >
+                    {isUpdatingPassword ? "Updating..." : "Update Password"}
+                  </button>
                 </div>
               </div>
 
@@ -624,6 +875,39 @@ export default function SettingsPage() {
           </div>
         </div>
       </div>
+
+      {/* SMS Verification Modal */}
+      {showSmsModal && (
+        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
+          <div className={`w-full max-w-sm rounded-2xl p-6 border shadow-2xl ${color.card} ${color.border}`}>
+            <div className="flex justify-between items-center mb-4">
+              <h3 className="text-lg font-bold">Verify Phone Number</h3>
+              <button onClick={() => setShowSmsModal(false)} className={`p-1 rounded-lg ${color.btnGhostHover}`}>
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <p className={`text-sm mb-4 ${color.textMuted}`}>
+              We've sent a 6-digit verification code to {profileForm.phoneNumber}. Enter it below to verify.
+            </p>
+            <input
+              type="text"
+              placeholder="123456"
+              value={smsCode}
+              onChange={(e) => setSmsCode(e.target.value)}
+              className={`w-full px-4 py-3 rounded-xl text-center text-xl tracking-[0.5em] font-mono border mb-2 ${color.border} ${color.inputBg} ${color.text} focus:outline-none focus:ring-2 ${color.inputFocus}`}
+              maxLength={6}
+            />
+            {verificationError && <p className="text-xs text-red-500 mb-4">{verificationError}</p>}
+            <button
+              onClick={handleVerifyCode}
+              disabled={isVerifying || smsCode.length < 6}
+              className={`w-full py-3 mt-4 rounded-xl text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-50`}
+            >
+              {isVerifying ? "Verifying..." : "Verify Code"}
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
